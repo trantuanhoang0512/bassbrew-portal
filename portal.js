@@ -1,6 +1,7 @@
 (function () {
     const DEFAULT_GIST_ID = '1bbbcdd6fdfd4660e6e6ca26a6eab610';
     const STORAGE_KEY_GIST = 'bb_portal_gist_id';
+    const STORAGE_KEY_DEVICE_ID = 'bb_portal_device_id';
 
     const params = new URLSearchParams(window.location.search);
     const paramGist = (params.get('g') || '').trim();
@@ -18,6 +19,53 @@
     const isIos = /iPhone|iPad|iPod/i.test(navigator.userAgent || '') ||
         (/Macintosh/i.test(navigator.userAgent || '') && navigator.maxTouchPoints > 1);
 
+    // Giữ CÙNG 1 mã thiết bị cố định trên miền Cổng (github.io không bao giờ đổi!)
+    // -> Dù hôm sau trycloudflare.com đổi sang tên miền mới, điện thoại Chủ quán vẫn giữ nguyên DeviceId (không bị chiếm slot 1/1 cũ!)
+    function isValidDeviceId(v) {
+        return typeof v === 'string' && /^dev_[a-z0-9]{8,24}$/i.test(v.trim());
+    }
+
+    function readDeviceIdFromHash() {
+        try {
+            const rawHash = (window.location.hash || '').replace(/^#/, '');
+            if (!rawHash) return '';
+            const hp = new URLSearchParams(rawHash);
+            const did = (hp.get('bbdid') || '').trim();
+            return isValidDeviceId(did) ? did : '';
+        } catch {
+            return '';
+        }
+    }
+
+    function getOrCreateStableDeviceId() {
+        const fromHash = readDeviceIdFromHash();
+        let saved = '';
+        try { saved = (localStorage.getItem(STORAGE_KEY_DEVICE_ID) || '').trim(); } catch {}
+        if (isValidDeviceId(fromHash)) {
+            if (!isValidDeviceId(saved)) {
+                try { localStorage.setItem(STORAGE_KEY_DEVICE_ID, fromHash); } catch {}
+                return fromHash;
+            }
+            return saved;
+        }
+        if (isValidDeviceId(saved)) return saved;
+
+        const rand = (window.crypto && crypto.randomUUID)
+            ? crypto.randomUUID().replace(/-/g, '').slice(0, 12)
+            : (Math.random().toString(36).slice(2, 10) + Date.now().toString(36).slice(-4));
+        const generated = 'dev_' + rand;
+        try { localStorage.setItem(STORAGE_KEY_DEVICE_ID, generated); } catch {}
+        return generated;
+    }
+
+    const stableDeviceId = getOrCreateStableDeviceId();
+    // Dọn hash tạm #bbdid=... trên thanh địa chỉ Cổng sau khi đã lưu xong để ghim MH chính luôn sạch đẹp
+    if (window.location.hash && window.location.hash.includes('bbdid=')) {
+        try {
+            window.history.replaceState(null, '', window.location.pathname + window.location.search);
+        } catch {}
+    }
+
     let gistId = DEFAULT_GIST_ID;
     if (/^[a-f0-9]{20,64}$/i.test(paramGist)) {
         gistId = paramGist;
@@ -33,11 +81,12 @@
     // Trên iOS: giữ nguyên meta apple-mobile-web-app-capable (KHÔNG gắn <link rel="manifest">) để Safari ghim chính xác nguyên URL kèm ?g=...
     if (!isIos) {
         try {
-            const baseDir = window.location.href.split('?')[0].replace(/[^/]+$/, '');
+            const cleanUrl = window.location.href.split('#')[0];
+            const baseDir = cleanUrl.split('?')[0].replace(/[^/]+$/, '');
             const manifestObj = {
                 name: isAdmin ? 'Bass & Brew — Quản Trị' : (isBar ? 'Bass & Brew — Pha Chế' : 'Bass & Brew — Order'),
                 short_name: isAdmin ? 'B&B Quản Trị' : (isBar ? 'Bass & Brew Bar' : 'Bass & Brew'),
-                start_url: window.location.href,
+                start_url: cleanUrl,
                 scope: baseDir,
                 display: 'standalone',
                 background_color: '#0A0B0F',
@@ -66,7 +115,7 @@
     const gistTagEl = document.getElementById('portal-gist-tag');
 
     if (gistTagEl && gistId) {
-        gistTagEl.textContent = `Mã cổng quán: …${gistId.slice(-6)} • v6`;
+        gistTagEl.textContent = `Mã cổng quán: …${gistId.slice(-6)} • v7`;
     }
 
     if (gistId) {
@@ -87,10 +136,45 @@
     let currentDestUrl = '';
     let hiddenAtMs = 0;
     let lastCheckedAtMs = 0;
+    let autoRetryTimer = null;
+    let autoRetryCount = 0;
+    const AUTO_RETRY_DELAYS_MS = [5000, 7000, 10000, 14000];
+
+    function cancelAutoRetry() {
+        if (autoRetryTimer) {
+            clearTimeout(autoRetryTimer);
+            autoRetryTimer = null;
+        }
+    }
+
+    function schedulePoliteAutoRetry(reasonText) {
+        if (!(isStandalone || forceAuto)) return false;
+        if (autoRetryCount >= AUTO_RETRY_DELAYS_MS.length) return false;
+        const delayMs = AUTO_RETRY_DELAYS_MS[autoRetryCount];
+        autoRetryCount++;
+        const attemptNum = autoRetryCount;
+        const totalNum = AUTO_RETRY_DELAYS_MS.length;
+        cancelAutoRetry();
+        if (detailEl && reasonText) {
+            detailEl.textContent = `${reasonText} (Tự thử lại lần ${attemptNum}/${totalNum} sau ${Math.round(delayMs / 1000)}s...)`;
+        }
+        autoRetryTimer = setTimeout(() => {
+            autoRetryTimer = null;
+            if (document.visibilityState === 'visible') {
+                runCheck(false);
+            }
+        }, delayMs);
+        return true;
+    }
 
     function defaultOpenLabel() {
         if (isAdmin) return '👑 Vào Trang Quản Trị & Đồ Thị ngay';
         return isBar ? '🚀 Vào màn hình Pha Chế (Bar) ngay' : '🚀 Vào màn hình Order ngay';
+    }
+
+    function buildDestWithDeviceId(liveUrl) {
+        const hash = isValidDeviceId(stableDeviceId) ? `#bbdid=${encodeURIComponent(stableDeviceId)}` : '';
+        return `${liveUrl}${targetPath}${hash}`;
     }
 
     function setState(kind, headline, detail, showOpenBtn, showRetryBtn, customOpenLabel) {
@@ -176,6 +260,8 @@
     async function runCheck(manual) {
         if (checking) return;
         checking = true;
+        cancelAutoRetry();
+        if (manual) autoRetryCount = 0;
         lastCheckedAtMs = Date.now();
         if (retryBtn) retryBtn.disabled = true;
 
@@ -188,11 +274,9 @@
         try {
             const data = await fetchLivePointer();
             if (!data) {
-                setState('warn',
-                    '⚠️ Chưa tải được địa chỉ máy chủ',
-                    'Hãy kiểm tra mạng 4G/Wi-Fi trên điện thoại rồi bấm nút bên dưới để thử lại.',
-                    false,
-                    true);
+                const msg = 'Hãy kiểm tra mạng 4G/Wi-Fi trên điện thoại rồi bấm nút bên dưới để thử lại.';
+                setState('warn', '⚠️ Chưa tải được địa chỉ máy chủ', msg, false, true);
+                schedulePoliteAutoRetry(msg);
                 return;
             }
 
@@ -203,26 +287,27 @@
 
             if (st === 'closed' || !liveUrl) {
                 currentDestUrl = '';
-                setState('closed',
-                    `🔌 Máy chủ ${shop} hiện đang đóng phiên`,
-                    (updatedAt ? `Cập nhật lúc ${updatedAt}. ` : '') +
-                    'Khi nào laptop tại quầy đã mở phần mềm và báo xanh 3G/4G, hãy bấm "Thử kết nối lại ngay" bên dưới.',
-                    false,
-                    true);
+                const baseMsg = (updatedAt ? `Cập nhật lúc ${updatedAt}. ` : '') +
+                    'Nếu laptop vừa mở lại phiên hôm nay, hệ thống sẽ tự nối ngay khi đèn 3G/4G xanh.';
+                setState('closed', `🔌 Máy chủ ${shop} hiện đang đóng phiên`, baseMsg, false, true);
+                schedulePoliteAutoRetry(baseMsg);
                 return;
             }
 
             if (!/^https:\/\/[a-z0-9.-]+$/i.test(liveUrl)) {
                 currentDestUrl = '';
-                setState('warn', '⚠️ Địa chỉ máy chủ chưa sẵn sàng', 'Chờ laptop đồng bộ xong rồi bấm "Thử kết nối lại ngay".', false, true);
+                const msg = 'Chờ laptop đồng bộ xong rồi bấm "Thử kết nối lại ngay".';
+                setState('warn', '⚠️ Địa chỉ máy chủ chưa sẵn sàng', msg, false, true);
+                schedulePoliteAutoRetry(msg);
                 return;
             }
 
-            currentDestUrl = `${liveUrl}${targetPath}`;
+            currentDestUrl = buildDestWithDeviceId(liveUrl);
             setState('loading', `⚡ Đang nối tới máy chủ ${shop}...`, 'Đang xác nhận máy chủ đang hoạt động để tránh lỗi 502...', false, false);
             const alive = await probeServerOnline(liveUrl);
 
             if (alive) {
+                autoRetryCount = 0;
                 if (isStandalone || forceAuto) {
                     setState('ok',
                         `✅ Đã kết nối ${shop}! Đang vào ngay...`,
@@ -243,13 +328,15 @@
             }
 
             // Gist đang báo online nhưng ping kiểm tra chậm/bị chặn CORS -> vẫn hiện sẵn nút mở trực tiếp dự phòng!
+            const waitMsg = (updatedAt ? `Link mới nhất lúc ${updatedAt}. ` : '') +
+                'Nếu laptop đã báo xanh 3G/4G, bạn bấm "Thử kết nối lại" hoặc "Mở trực tiếp máy chủ" bên dưới.';
             setState('closed',
                 `⏳ Máy chủ ${shop} chưa phản hồi kịp`,
-                (updatedAt ? `Link mới nhất lúc ${updatedAt}. ` : '') +
-                'Nếu laptop đã báo xanh 3G/4G, bạn bấm "Thử kết nối lại" hoặc "Mở trực tiếp máy chủ" bên dưới.',
+                waitMsg,
                 true,
                 true,
                 '⚡ Mở trực tiếp máy chủ');
+            schedulePoliteAutoRetry(waitMsg);
         } finally {
             checking = false;
             if (retryBtn) retryBtn.disabled = false;
@@ -269,25 +356,34 @@
         const now = Date.now();
         if ((hiddenAtMs > 0 && (now - hiddenAtMs) >= 2000) || (now - lastCheckedAtMs) >= 6000) {
             hiddenAtMs = 0;
+            autoRetryCount = 0;
             runCheck(false);
         }
     }
 
-    // Khi thoát app ra nền hoặc đóng cửa sổ SFSafariViewController trên iPhone rồi mở lại -> kiểm tra lại đúng 1 nhịp (0 auto-poll!)
+    // Khi thoát app ra nền hoặc đóng cửa sổ SFSafariViewController trên iPhone rồi mở lại -> kiểm tra lại ngay
     document.addEventListener('visibilitychange', () => {
         if (document.visibilityState === 'hidden') {
             hiddenAtMs = Date.now();
+            cancelAutoRetry();
         } else if (document.visibilityState === 'visible') {
             checkOnReturnFromBackground();
         }
     });
     window.addEventListener('focus', checkOnReturnFromBackground);
+    window.addEventListener('online', () => {
+        if (!checking) {
+            autoRetryCount = 0;
+            runCheck(false);
+        }
+    });
     window.addEventListener('pageshow', (e) => {
         if (e.persisted && isStandalone) {
+            autoRetryCount = 0;
             runCheck(false);
         }
     });
 
-    // Kiểm tra 1 lần duy nhất khi mở trang — sau đó hoàn toàn bấm tay để không tốn lượt API!
+    // Kiểm tra ngay khi mở trang — chỉ tự thử tối đa 4 lần khi mở từ icon đã ghim rồi dừng để tiết kiệm API!
     runCheck(false);
 })();
