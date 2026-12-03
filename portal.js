@@ -2,6 +2,7 @@
     const DEFAULT_GIST_ID = '1bbbcdd6fdfd4660e6e6ca26a6eab610';
     const STORAGE_KEY_GIST = 'bb_portal_gist_id';
     const STORAGE_KEY_DEVICE_ID = 'bb_portal_device_id';
+    const LAST_LIVE_MAX_AGE_MS = 36 * 60 * 60 * 1000;
 
     const params = new URLSearchParams(window.location.search);
     const paramGist = (params.get('g') || '').trim();
@@ -18,6 +19,16 @@
 
     const isIos = /iPhone|iPad|iPod/i.test(navigator.userAgent || '') ||
         (/Macintosh/i.test(navigator.userAgent || '') && navigator.maxTouchPoints > 1);
+
+    function isSafeHttpsOrigin(url) {
+        if (typeof url !== 'string' || !/^https:\/\/[a-z0-9.-]+$/i.test(url)) return false;
+        try {
+            const u = new URL(url);
+            return u.protocol === 'https:' && !u.username && !u.password && !!u.hostname && !u.hostname.includes('..');
+        } catch {
+            return false;
+        }
+    }
 
     // Giữ CÙNG 1 mã thiết bị cố định trên miền Cổng (github.io không bao giờ đổi!)
     // -> Dù hôm sau trycloudflare.com đổi sang tên miền mới, điện thoại Chủ quán vẫn giữ nguyên DeviceId (không bị chiếm slot 1/1 cũ!)
@@ -77,6 +88,40 @@
         } catch {}
     }
 
+    // Bộ nhớ đệm link sống gần nhất của đúng Gist này -> mở lại app trong ngày chỉ mất ~0.2s, 0 lượt gọi GitHub API!
+    function lastLiveKey() {
+        return 'bb_portal_last_live_' + gistId;
+    }
+
+    function readLastLiveCache() {
+        try {
+            const raw = localStorage.getItem(lastLiveKey());
+            if (!raw) return null;
+            const obj = JSON.parse(raw);
+            if (!obj || !isSafeHttpsOrigin(obj.url)) return null;
+            if (typeof obj.savedAt === 'number' && (Date.now() - obj.savedAt) > LAST_LIVE_MAX_AGE_MS) return null;
+            return { url: obj.url.trim().replace(/\/+$/, ''), shop: (obj.shop || 'Bass & Brew').trim() };
+        } catch {
+            return null;
+        }
+    }
+
+    function saveLastLiveCache(url, shop) {
+        const clean = (url || '').trim().replace(/\/+$/, '');
+        if (!isSafeHttpsOrigin(clean)) return;
+        try {
+            localStorage.setItem(lastLiveKey(), JSON.stringify({
+                url: clean,
+                shop: (shop || 'Bass & Brew').trim(),
+                savedAt: Date.now()
+            }));
+        } catch {}
+    }
+
+    function clearLastLiveCache() {
+        try { localStorage.removeItem(lastLiveKey()); } catch {}
+    }
+
     // Trên Android/Chrome (KHÔNG phải iOS): tiêm manifest động giữ nguyên 100% ?g=<gistId> trong start_url!
     // Trên iOS: giữ nguyên meta apple-mobile-web-app-capable (KHÔNG gắn <link rel="manifest">) để Safari ghim chính xác nguyên URL kèm ?g=...
     if (!isIos) {
@@ -115,7 +160,7 @@
     const gistTagEl = document.getElementById('portal-gist-tag');
 
     if (gistTagEl && gistId) {
-        gistTagEl.textContent = `Mã cổng quán: …${gistId.slice(-6)} • v7`;
+        gistTagEl.textContent = `Mã cổng quán: …${gistId.slice(-6)} • v8`;
     }
 
     if (gistId) {
@@ -138,7 +183,7 @@
     let lastCheckedAtMs = 0;
     let autoRetryTimer = null;
     let autoRetryCount = 0;
-    const AUTO_RETRY_DELAYS_MS = [5000, 7000, 10000, 14000];
+    const AUTO_RETRY_DELAYS_MS = [4000, 6000, 9000, 12000, 15000];
 
     function cancelAutoRetry() {
         if (autoRetryTimer) {
@@ -197,7 +242,7 @@
 
     async function fetchLivePointer() {
         const ts = Date.now();
-        // 1. Ưu tiên GitHub Gist API (0ms cache CDN, cập nhật tức thì < 500ms)
+        // 1. Ưu tiên GitHub Gist API (cập nhật tức thì < 500ms)
         try {
             const ctrl = new AbortController();
             const t = setTimeout(() => ctrl.abort(), 6000);
@@ -217,7 +262,7 @@
             }
         } catch {}
 
-        // 2. Dự phòng raw Gist CDN nếu chạm giới hạn API IP công cộng
+        // 2. Dự phòng raw Gist CDN nếu chạm giới hạn API 60 lượt/giờ trên IP 4G dùng chung
         try {
             const ctrl = new AbortController();
             const t = setTimeout(() => ctrl.abort(), 6000);
@@ -265,13 +310,30 @@
         lastCheckedAtMs = Date.now();
         if (retryBtn) retryBtn.disabled = true;
 
-        setState('loading',
-            manual ? '🔄 Đang kiểm tra lại máy chủ...' : '🔄 Đang tìm máy chủ Bass & Brew mới nhất...',
-            'Đang tự động kết nối tới laptop tại quầy (0đ, không cần quét lại mã QR).',
-            false,
-            false);
-
         try {
+            // BƯỚC 0 (FAST-PATH SIÊU TỐC ~0.2s — 0 LƯỢT GỌI GITHUB API!):
+            // Khi mở từ icon đã ghim trong cùng ngày, thử nối thẳng tới link máy chủ sống gần nhất trước.
+            // -> Miễn nhiễm hoàn toàn với giới hạn 60 lượt/giờ của GitHub API, mở mượt như app gốc!
+            const cached = !manual ? readLastLiveCache() : null;
+            if (cached && (isStandalone || forceAuto)) {
+                setState('loading', `⚡ Đang nối nhanh tới ${cached.shop}...`, 'Đang kiểm tra đường truyền đang hoạt động...', false, false);
+                const fastOk = await probeServerOnce(cached.url, 2600);
+                if (fastOk) {
+                    autoRetryCount = 0;
+                    currentDestUrl = buildDestWithDeviceId(cached.url);
+                    saveLastLiveCache(cached.url, cached.shop);
+                    setState('ok', `✅ Đã kết nối ${cached.shop}! Đang vào ngay...`, 'Nếu màn hình chưa tự chuyển sau 2 giây, bấm nút bên dưới.', true, true);
+                    window.location.href = currentDestUrl;
+                    return;
+                }
+            }
+
+            setState('loading',
+                manual ? '🔄 Đang kiểm tra lại máy chủ...' : '🔄 Đang tìm đường truyền Bass & Brew mới nhất...',
+                'Đang đồng bộ tự động tới laptop tại quầy (0đ, không cần quét lại mã QR).',
+                false,
+                false);
+
             const data = await fetchLivePointer();
             if (!data) {
                 const msg = 'Hãy kiểm tra mạng 4G/Wi-Fi trên điện thoại rồi bấm nút bên dưới để thử lại.';
@@ -287,6 +349,7 @@
 
             if (st === 'closed' || !liveUrl) {
                 currentDestUrl = '';
+                clearLastLiveCache();
                 const baseMsg = (updatedAt ? `Cập nhật lúc ${updatedAt}. ` : '') +
                     'Nếu laptop vừa mở lại phiên hôm nay, hệ thống sẽ tự nối ngay khi đèn 3G/4G xanh.';
                 setState('closed', `🔌 Máy chủ ${shop} hiện đang đóng phiên`, baseMsg, false, true);
@@ -294,7 +357,7 @@
                 return;
             }
 
-            if (!/^https:\/\/[a-z0-9.-]+$/i.test(liveUrl)) {
+            if (!isSafeHttpsOrigin(liveUrl)) {
                 currentDestUrl = '';
                 const msg = 'Chờ laptop đồng bộ xong rồi bấm "Thử kết nối lại ngay".';
                 setState('warn', '⚠️ Địa chỉ máy chủ chưa sẵn sàng', msg, false, true);
@@ -308,6 +371,7 @@
 
             if (alive) {
                 autoRetryCount = 0;
+                saveLastLiveCache(liveUrl, shop);
                 if (isStandalone || forceAuto) {
                     setState('ok',
                         `✅ Đã kết nối ${shop}! Đang vào ngay...`,
@@ -384,6 +448,6 @@
         }
     });
 
-    // Kiểm tra ngay khi mở trang — chỉ tự thử tối đa 4 lần khi mở từ icon đã ghim rồi dừng để tiết kiệm API!
+    // Kiểm tra ngay khi mở trang — ưu tiên nối thẳng link sống gần nhất (~0.2s), chỉ hỏi Gist khi đổi phiên!
     runCheck(false);
 })();
