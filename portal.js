@@ -1,5 +1,5 @@
 (function () {
-    const DEFAULT_GIST_ID = '1bbbcdd6fdfd4660e6e6ca26a6eab610';
+    const DEFAULT_GIST_ID = '29d521d92fa1314ea0f8fe8e1a421d1f';
     const STORAGE_KEY_GIST = 'bb_portal_gist_id';
     const STORAGE_KEY_DEVICE_ID = 'bb_portal_device_id';
     const LAST_LIVE_MAX_AGE_MS = 36 * 60 * 60 * 1000;
@@ -78,13 +78,13 @@
     }
 
     let gistId = DEFAULT_GIST_ID;
-    if (/^[a-f0-9]{20,64}$/i.test(paramGist)) {
+    if (/^[a-f0-9]{16,64}$/i.test(paramGist)) {
         gistId = paramGist;
         try { localStorage.setItem(STORAGE_KEY_GIST, gistId); } catch {}
     } else {
         try {
             const saved = (localStorage.getItem(STORAGE_KEY_GIST) || '').trim();
-            if (/^[a-f0-9]{20,64}$/i.test(saved)) gistId = saved;
+            if (/^[a-f0-9]{16,64}$/i.test(saved)) gistId = saved;
         } catch {}
     }
 
@@ -99,7 +99,7 @@
             if (!raw) return null;
             const obj = JSON.parse(raw);
             if (!obj || !isSafeHttpsOrigin(obj.url)) return null;
-            if (typeof obj.savedAt === 'number' && (Date.now() - obj.savedAt) > LAST_LIVE_MAX_AGE_MS) return null;
+            if (typeof obj.savedAt !== 'number' || !Number.isFinite(obj.savedAt) || (Date.now() - obj.savedAt) > LAST_LIVE_MAX_AGE_MS) return null;
             return { url: obj.url.trim().replace(/\/+$/, ''), shop: (obj.shop || 'Bass & Brew').trim() };
         } catch {
             return null;
@@ -416,7 +416,7 @@
     }
 
     function checkOnReturnFromBackground() {
-        if (!isStandalone || checking) return;
+        if (!(isStandalone || forceAuto) || checking) return;
         const now = Date.now();
         if ((hiddenAtMs > 0 && (now - hiddenAtMs) >= 2000) || (now - lastCheckedAtMs) >= 6000) {
             hiddenAtMs = 0;
@@ -442,7 +442,7 @@
         }
     });
     window.addEventListener('pageshow', (e) => {
-        if (e.persisted && isStandalone) {
+        if (e.persisted && (isStandalone || forceAuto)) {
             autoRetryCount = 0;
             runCheck(false);
         }
