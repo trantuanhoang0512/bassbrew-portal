@@ -21,17 +21,21 @@
     <script>
         (function () {
             const DEFAULT_GIST = 'dc5ff89ce11c9c6f84bb71f283e8754e';
+            const LEGACY = {
+                '29d521d92fa1314ea0f8fe8e1a421d1f': DEFAULT_GIST,
+                '1bbbcdd6fdfd4660e6e6ca26a6eab610': DEFAULT_GIST
+            };
             const KEY = 'bb_portal_gist_id';
-            const rawParam = (new URLSearchParams(window.location.search).get('g') || '').trim();
-            let g = DEFAULT_GIST;
-            if (/^[a-f0-9]{16,64}$/i.test(rawParam)) {
-                g = rawParam.toLowerCase();
+            const norm = (v) => {
+                const c = String(v || '').trim().toLowerCase();
+                return /^[a-f0-9]{16,64}$/.test(c) ? (LEGACY[c] || c) : '';
+            };
+            let g = norm(new URLSearchParams(window.location.search).get('g'));
+            if (g) {
                 try { localStorage.setItem(KEY, g); } catch {}
             } else {
-                try {
-                    const saved = (localStorage.getItem(KEY) || '').trim();
-                    if (/^[a-f0-9]{16,64}$/i.test(saved)) g = saved.toLowerCase();
-                } catch {}
+                try { g = norm(localStorage.getItem(KEY)) || DEFAULT_GIST; } catch { g = DEFAULT_GIST; }
+                try { localStorage.setItem(KEY, g); } catch {}
             }
             document.getElementById('go-order').href = './order.html?g=' + encodeURIComponent(g);
             document.getElementById('go-bar').href = './bar.html?g=' + encodeURIComponent(g);

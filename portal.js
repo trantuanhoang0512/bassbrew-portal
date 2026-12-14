@@ -1,8 +1,20 @@
 (function () {
     const DEFAULT_GIST_ID = 'dc5ff89ce11c9c6f84bb71f283e8754e';
+    // Tự động chuyển đổi 2 mã Gist thử nghiệm cũ (25/11 & 27/11 đã ngừng cập nhật) sang đúng Gist đang chạy của quán
+    // -> Điện thoại cũ từng ghim từ trước tự lành ngay lần bấm kế tiếp mà không ảnh hưởng các quán khác dùng Gist riêng!
+    const LEGACY_GIST_MIGRATION = {
+        '29d521d92fa1314ea0f8fe8e1a421d1f': DEFAULT_GIST_ID,
+        '1bbbcdd6fdfd4660e6e6ca26a6eab610': DEFAULT_GIST_ID
+    };
     const STORAGE_KEY_GIST = 'bb_portal_gist_id';
     const STORAGE_KEY_DEVICE_ID = 'bb_portal_device_id';
     const LAST_LIVE_MAX_AGE_MS = 36 * 60 * 60 * 1000;
+
+    function normalizeGistId(raw) {
+        const clean = String(raw || '').trim().toLowerCase();
+        if (!/^[a-f0-9]{16,64}$/.test(clean)) return '';
+        return LEGACY_GIST_MIGRATION[clean] || clean;
+    }
 
     const params = new URLSearchParams(window.location.search);
     const paramGist = (params.get('g') || '').trim();
@@ -78,13 +90,17 @@
     }
 
     let gistId = DEFAULT_GIST_ID;
-    if (/^[a-f0-9]{16,64}$/i.test(paramGist)) {
-        gistId = paramGist.toLowerCase();
+    const normParamGist = normalizeGistId(paramGist);
+    if (normParamGist) {
+        gistId = normParamGist;
         try { localStorage.setItem(STORAGE_KEY_GIST, gistId); } catch {}
     } else {
         try {
-            const saved = (localStorage.getItem(STORAGE_KEY_GIST) || '').trim();
-            if (/^[a-f0-9]{16,64}$/i.test(saved)) gistId = saved.toLowerCase();
+            const normSaved = normalizeGistId(localStorage.getItem(STORAGE_KEY_GIST));
+            if (normSaved) {
+                gistId = normSaved;
+                try { localStorage.setItem(STORAGE_KEY_GIST, gistId); } catch {}
+            }
         } catch {}
     }
 
@@ -171,7 +187,7 @@
     const gistTagEl = document.getElementById('portal-gist-tag');
 
     if (gistTagEl && gistId) {
-        gistTagEl.textContent = `Mã cổng quán: …${gistId.slice(-6)} • v10`;
+        gistTagEl.textContent = `Mã cổng quán: …${gistId.slice(-6)} • v11`;
     }
 
     if (gistId) {
