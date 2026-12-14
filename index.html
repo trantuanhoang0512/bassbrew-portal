@@ -20,12 +20,22 @@
     </main>
     <script>
         (function () {
-            const g = new URLSearchParams(window.location.search).get('g');
-            if (g) {
-                document.getElementById('go-order').href = './order.html?g=' + encodeURIComponent(g);
-                document.getElementById('go-bar').href = './bar.html?g=' + encodeURIComponent(g);
-                document.getElementById('go-admin').href = './admin.html?g=' + encodeURIComponent(g);
+            const DEFAULT_GIST = 'dc5ff89ce11c9c6f84bb71f283e8754e';
+            const KEY = 'bb_portal_gist_id';
+            const rawParam = (new URLSearchParams(window.location.search).get('g') || '').trim();
+            let g = DEFAULT_GIST;
+            if (/^[a-f0-9]{16,64}$/i.test(rawParam)) {
+                g = rawParam.toLowerCase();
+                try { localStorage.setItem(KEY, g); } catch {}
+            } else {
+                try {
+                    const saved = (localStorage.getItem(KEY) || '').trim();
+                    if (/^[a-f0-9]{16,64}$/i.test(saved)) g = saved.toLowerCase();
+                } catch {}
             }
+            document.getElementById('go-order').href = './order.html?g=' + encodeURIComponent(g);
+            document.getElementById('go-bar').href = './bar.html?g=' + encodeURIComponent(g);
+            document.getElementById('go-admin').href = './admin.html?g=' + encodeURIComponent(g);
         })();
     </script>
 </body>

@@ -1,5 +1,5 @@
 (function () {
-    const DEFAULT_GIST_ID = '29d521d92fa1314ea0f8fe8e1a421d1f';
+    const DEFAULT_GIST_ID = 'dc5ff89ce11c9c6f84bb71f283e8754e';
     const STORAGE_KEY_GIST = 'bb_portal_gist_id';
     const STORAGE_KEY_DEVICE_ID = 'bb_portal_device_id';
     const LAST_LIVE_MAX_AGE_MS = 36 * 60 * 60 * 1000;
@@ -79,12 +79,22 @@
 
     let gistId = DEFAULT_GIST_ID;
     if (/^[a-f0-9]{16,64}$/i.test(paramGist)) {
-        gistId = paramGist;
+        gistId = paramGist.toLowerCase();
         try { localStorage.setItem(STORAGE_KEY_GIST, gistId); } catch {}
     } else {
         try {
             const saved = (localStorage.getItem(STORAGE_KEY_GIST) || '').trim();
-            if (/^[a-f0-9]{16,64}$/i.test(saved)) gistId = saved;
+            if (/^[a-f0-9]{16,64}$/i.test(saved)) gistId = saved.toLowerCase();
+        } catch {}
+    }
+
+    // Luôn gắn tường minh ?g=<gistId> lên thanh địa chỉ (giữ nguyên &auto=1 nếu có)
+    // -> Khi người dùng bấm "Thêm vào MH chính" trên iOS Safari / Chrome, icon ghim LUÔN lưu đúng mã cổng quán!
+    if (gistId && paramGist.toLowerCase() !== gistId) {
+        try {
+            const nextParams = new URLSearchParams(window.location.search);
+            nextParams.set('g', gistId);
+            window.history.replaceState(null, '', `${window.location.pathname}?${nextParams.toString()}`);
         } catch {}
     }
 
@@ -126,12 +136,13 @@
     // Trên iOS: giữ nguyên meta apple-mobile-web-app-capable (KHÔNG gắn <link rel="manifest">) để Safari ghim chính xác nguyên URL kèm ?g=...
     if (!isIos) {
         try {
-            const cleanUrl = window.location.href.split('#')[0];
-            const baseDir = cleanUrl.split('?')[0].replace(/[^/]+$/, '');
+            const pageUrlNoQuery = window.location.href.split('#')[0].split('?')[0];
+            const baseDir = pageUrlNoQuery.replace(/[^/]+$/, '');
+            const pinnedStartUrl = gistId ? `${pageUrlNoQuery}?g=${encodeURIComponent(gistId)}` : pageUrlNoQuery;
             const manifestObj = {
                 name: isAdmin ? 'Bass & Brew — Quản Trị' : (isBar ? 'Bass & Brew — Pha Chế' : 'Bass & Brew — Order'),
                 short_name: isAdmin ? 'B&B Quản Trị' : (isBar ? 'Bass & Brew Bar' : 'Bass & Brew'),
-                start_url: cleanUrl,
+                start_url: pinnedStartUrl,
                 scope: baseDir,
                 display: 'standalone',
                 background_color: '#0A0B0F',
@@ -160,7 +171,7 @@
     const gistTagEl = document.getElementById('portal-gist-tag');
 
     if (gistTagEl && gistId) {
-        gistTagEl.textContent = `Mã cổng quán: …${gistId.slice(-6)} • v8`;
+        gistTagEl.textContent = `Mã cổng quán: …${gistId.slice(-6)} • v10`;
     }
 
     if (gistId) {
@@ -181,9 +192,12 @@
     let currentDestUrl = '';
     let hiddenAtMs = 0;
     let lastCheckedAtMs = 0;
+    let navigatedToDestAtMs = 0;
     let autoRetryTimer = null;
     let autoRetryCount = 0;
-    const AUTO_RETRY_DELAYS_MS = [4000, 6000, 9000, 12000, 15000];
+    const AUTO_RETRY_FAST_MS = [4000, 6000, 9000, 12000, 15000];
+    const AUTO_RETRY_STEADY_MS = 25000;
+    const AUTO_RETRY_MAX_ATTEMPTS = 36;
 
     function cancelAutoRetry() {
         if (autoRetryTimer) {
@@ -194,14 +208,20 @@
 
     function schedulePoliteAutoRetry(reasonText) {
         if (!(isStandalone || forceAuto)) return false;
-        if (autoRetryCount >= AUTO_RETRY_DELAYS_MS.length) return false;
-        const delayMs = AUTO_RETRY_DELAYS_MS[autoRetryCount];
+        if (autoRetryCount >= AUTO_RETRY_MAX_ATTEMPTS) {
+            if (detailEl && reasonText) {
+                detailEl.textContent = `${reasonText} (Đã tạm nghỉ tự dò — bấm "Thử kết nối lại ngay" khi máy tính đã mở.)`;
+            }
+            return false;
+        }
+        const delayMs = autoRetryCount < AUTO_RETRY_FAST_MS.length
+            ? AUTO_RETRY_FAST_MS[autoRetryCount]
+            : AUTO_RETRY_STEADY_MS;
         autoRetryCount++;
         const attemptNum = autoRetryCount;
-        const totalNum = AUTO_RETRY_DELAYS_MS.length;
         cancelAutoRetry();
         if (detailEl && reasonText) {
-            detailEl.textContent = `${reasonText} (Tự thử lại lần ${attemptNum}/${totalNum} sau ${Math.round(delayMs / 1000)}s...)`;
+            detailEl.textContent = `${reasonText} (Tự thử lại lần ${attemptNum}/${AUTO_RETRY_MAX_ATTEMPTS} sau ${Math.round(delayMs / 1000)}s...)`;
         }
         autoRetryTimer = setTimeout(() => {
             autoRetryTimer = null;
@@ -322,10 +342,13 @@
                     autoRetryCount = 0;
                     currentDestUrl = buildDestWithDeviceId(cached.url);
                     saveLastLiveCache(cached.url, cached.shop);
+                    navigatedToDestAtMs = Date.now();
                     setState('ok', `✅ Đã kết nối ${cached.shop}! Đang vào ngay...`, 'Nếu màn hình chưa tự chuyển sau 2 giây, bấm nút bên dưới.', true, true);
                     window.location.href = currentDestUrl;
                     return;
                 }
+                // Xóa ngay cache link cũ đã chết để tránh thử lại vô ích ở lần kế tiếp
+                clearLastLiveCache();
             }
 
             setState('loading',
@@ -373,6 +396,7 @@
                 autoRetryCount = 0;
                 saveLastLiveCache(liveUrl, shop);
                 if (isStandalone || forceAuto) {
+                    navigatedToDestAtMs = Date.now();
                     setState('ok',
                         `✅ Đã kết nối ${shop}! Đang vào ngay...`,
                         'Nếu màn hình chưa tự chuyển sau 2 giây, bấm nút bên dưới.',
@@ -418,8 +442,10 @@
     function checkOnReturnFromBackground() {
         if (!(isStandalone || forceAuto) || checking) return;
         const now = Date.now();
-        if ((hiddenAtMs > 0 && (now - hiddenAtMs) >= 2000) || (now - lastCheckedAtMs) >= 6000) {
+        const returnedFromDest = navigatedToDestAtMs > 0 && (now - navigatedToDestAtMs) >= 1500;
+        if (returnedFromDest || (hiddenAtMs > 0 && (now - hiddenAtMs) >= 800) || (now - lastCheckedAtMs) >= 5000) {
             hiddenAtMs = 0;
+            navigatedToDestAtMs = 0;
             autoRetryCount = 0;
             runCheck(false);
         }
