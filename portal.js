@@ -187,7 +187,25 @@
     const gistTagEl = document.getElementById('portal-gist-tag');
 
     if (gistTagEl && gistId) {
-        gistTagEl.textContent = `Mã cổng quán: …${gistId.slice(-6)} • v11`;
+        gistTagEl.textContent = `Mã cổng quán: …${gistId.slice(-6)} • v12`;
+    }
+
+    function rememberBranchForHq(gist, label) {
+        if (!gist) return;
+        try {
+            const key = 'bb_portal_branches_v1';
+            const raw = localStorage.getItem(key);
+            const arr = raw ? JSON.parse(raw) : [];
+            const list = Array.isArray(arr) ? arr : [];
+            const idx = list.findIndex((x) => x && x.gist === gist);
+            const cleanLabel = String(label || '').trim().slice(0, 40);
+            if (idx >= 0) {
+                if (cleanLabel) list[idx].name = cleanLabel;
+            } else {
+                list.push({ gist, name: cleanLabel || `Cơ sở ${list.length + 1}` });
+            }
+            localStorage.setItem(key, JSON.stringify(list.slice(0, 12)));
+        } catch {}
     }
 
     if (gistId) {
@@ -381,7 +399,14 @@
                 return;
             }
 
-            const shop = (data.shop || 'Bass & Brew').trim();
+            const shopBase = (data.shop || 'Bass & Brew').trim();
+            const branchCode = (data.branchCode || '').trim();
+            const branchName = (data.branchName || '').trim();
+            const shop = branchCode ? `${shopBase} (${branchCode})` : shopBase;
+            const hqBranchLabel = branchCode
+                ? (branchName ? `${branchCode} — ${branchName}` : branchCode)
+                : (branchName || shopBase);
+            rememberBranchForHq(gistId, hqBranchLabel);
             const liveUrl = (data.url || '').trim().replace(/\/+$/, '');
             const st = (data.status || '').toLowerCase();
             const updatedAt = (data.updatedAt || '').trim();

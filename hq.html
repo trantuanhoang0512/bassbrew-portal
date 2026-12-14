@@ -1,0 +1,53 @@
+<!DOCTYPE html>
+<html lang="vi">
+<head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover" />
+    <meta name="apple-mobile-web-app-capable" content="yes" />
+    <meta name="mobile-web-app-capable" content="yes" />
+    <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+    <meta name="apple-mobile-web-app-title" content="B&amp;B Chuỗi" />
+    <meta name="theme-color" content="#0A0B0F" />
+    <!-- Không gắn manifest tĩnh có start_url cố định vì iOS Safari sẽ cắt mất ?b=... khi bấm Thêm vào MH chính! -->
+    <link rel="apple-touch-icon" sizes="256x256" href="./icons/icon-app-256.png" />
+    <link rel="icon" type="image/png" href="./icons/icon-app-256.png" />
+    <title>Bass &amp; Brew — Quản Trị Chuỗi Cơ Sở</title>
+    <link rel="stylesheet" href="./portal.css?v=4" />
+</head>
+<body class="hq-body">
+    <main class="portal-card portal-card-admin hq-card">
+        <img src="./images/logo-full.png" alt="Bass &amp; Brew" class="portal-logo" style="width:120px;" />
+        <div class="neon-line" style="margin:6px auto 12px;"></div>
+        <div class="role-badge role-admin">🏢 CHỦ QUÁN — QUẢN TRỊ NHIỀU CƠ SỞ</div>
+        <div id="hq-summary" class="hq-summary">🔄 Đang kiểm tra trạng thái các cơ sở...</div>
+
+        <div id="hq-branch-list" class="hq-branch-list"></div>
+
+        <div class="hq-actions-row">
+            <button id="hq-refresh-btn" type="button" class="btn btn-primary hq-btn-sm">🔄 Làm mới tất cả</button>
+            <button id="hq-copy-share-btn" type="button" class="btn btn-secondary hq-btn-sm" style="margin-top:0;">📋 Copy link gộp</button>
+        </div>
+
+        <details id="hq-add-panel" class="hq-add-box">
+            <summary>➕ Thêm Cơ sở 2 / Cơ sở mới</summary>
+            <div class="hq-add-form">
+                <input id="hq-new-name" type="text" class="hq-input" maxlength="40" placeholder="Tên cơ sở (VD: CS2 — Thủ Đức)" />
+                <input id="hq-new-gist" type="text" class="hq-input" placeholder="Dán Mã Gist ID hoặc Link cố định của CS2" />
+                <button id="hq-add-btn" type="button" class="btn btn-primary hq-btn-sm">💾 Lưu cơ sở vào danh sách</button>
+                <div id="hq-form-msg" class="hq-form-msg"></div>
+            </div>
+        </details>
+
+        <div id="hq-pin-guide" class="pin-guide" style="margin-top:12px;">
+            <b>📌 Ghim 1 icon duy nhất quản lý cả chuỗi:</b><br />
+            1. Thêm đủ CS1, CS2 ở trên trước.<br />
+            2. Bấm <b>Chia sẻ (↑) → Thêm vào MH chính</b> — mọi cơ sở đã thêm đều được lưu sẵn trong icon!
+        </div>
+
+        <div class="portal-footer">
+            <div id="hq-version-tag" style="font-size:11px; color:#64748B;">Cổng Đa Cơ Sở Bass &amp; Brew • v12</div>
+        </div>
+    </main>
+    <script src="./hq.js?v=12"></script>
+</body>
+</html>
